@@ -1,6 +1,5 @@
 import pandas as pd 
 from sklearn.model_selection import train_test_split
-from src.Crop_recommendation.model_io import save_encoded_label
 from src.Crop_recommendation.config import load_config 
 from pathlib import Path
 config = load_config()

@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-data_dir = Path(os.getenv("data_dir"))
+# Defaults to <project root>/data when data_dir is not set (e.g. no .env file).
+data_dir = Path(os.getenv("data_dir") or Path(__file__).resolve().parents[2] / "data")
 
 
 def load_data():
