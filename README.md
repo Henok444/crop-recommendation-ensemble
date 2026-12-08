@@ -1,103 +1,177 @@
 # Ensemble Learning for Precision Agriculture
 
-A machine learning project that predicts suitable crop categories from soil nutrient measurements and environmental conditions. The project compares Random Forest and XGBoost classifiers and packages the trained Random Forest model behind a REST API built with FastAPI.
+Predict the most suitable crop for a field from seven soil and weather
+measurements, compare two tree ensembles (Random Forest and XGBoost), and serve
+the better one through a FastAPI REST API in Docker.
 
-Live API: https://crop-recommendation-ensemble-1.onrender.com
-API Documentation: https://crop-recommendation-ensemble-1.onrender.com/docs
+- **Live API:** https://crop-recommendation-ensemble-1.onrender.com
+  (interactive docs at [`/docs`](https://crop-recommendation-ensemble-1.onrender.com/docs);
+  free Render instance, so the first request after idling can take a while)
+- **Lightweight API repo:** [crop-recommendation-api](https://github.com/Henok444/crop-recommendation-api)
+  is a smaller, CI-tested FastAPI service for the same task.
 
+## Problem
 
-## Overview
-
-This project explores how supervised machine learning can support crop recommendation using soil and weather-related features.
-
-Two tree-based classification algorithms are evaluated:
-
-Random Forest
-
-XGBoost
-
-The project goes beyond model training by organizing the code into reusable modules, tracking experiments, evaluating model performance, interpreting feature importance with SHAP, and serving predictions through a containerized API.
+Given nitrogen (N), phosphorus (P), potassium (K), temperature, humidity, soil
+pH and rainfall, recommend one of 22 crops. This is a multi-class
+classification problem. The goal of the project is to compare bagging
+(Random Forest) with boosting (XGBoost) under the same split and metric, and
+to package the result as reusable, tested code and a deployable API.
 
 ## Dataset
 
-The dataset contains approximately 2,200 observations, 7 input features, and 22 crop categories.
+[Crop Recommendation Dataset](https://www.kaggle.com/datasets/atharvaingle/crop-recommendation-dataset)
+by Atharva Ingle (Kaggle): 2,200 rows, 7 numeric features, 1 target (`label`),
+22 classes with 100 rows each, no missing values.
+
+The CSV is **not committed** to this repository. Download it into `data/`:
+
+```bash
+pip install kagglehub
+python scripts/download_data.py
+```
+
+or download `Crop_recommendation.csv` from the Kaggle page by hand and place it
+at `data/Crop_recommendation.csv`. The script checks the file against the MD5
+of the copy used for the results below.
 
 ## Results
 
-| Model         | Best hyperparameters            | CV F1 | Test weighted F1 |
-|---------------|---------------------------------|-------|------------------|
-| Random Forest | `max_depth=10, n_estimators=300` | 0.9949 | 0.9932 |
-| XGBoost       | `gamma=0.1, learning_rate=0.1`  | 0.9914 | 0.9885 |
+Split: 80/20 stratified train/test, `random_state=42` (440 test rows).
+Metric: weighted F1 on the test set.
 
-## System Architecture
+**Modular pipeline** (`src/`, numbers from
+[`results/reports/model_comparision.csv`](results/reports/model_comparision.csv);
+hyperparameters from [`config/config.yaml`](config/config.yaml)):
 
-The application follows a simple inference workflow:
+| Model         | Hyperparameters                                                  | Test accuracy | Test weighted F1 |
+|---------------|------------------------------------------------------------------|---------------|------------------|
+| Random Forest | GridSearchCV (5-fold) best: `n_estimators=300, max_depth=10`     | 0.9932        | **0.9932**       |
+| XGBoost       | `learning_rate=0.1, gamma=0`, up to 500 trees, early stopping 20 | 0.9864        | 0.9862           |
 
-- A client submits soil and environmental measurements.
+**Notebook** ([`notebooks/Practical_Ensemble_Learning_Precision_Agriculture.ipynb`](notebooks/Practical_Ensemble_Learning_Precision_Agriculture.ipynb),
+printed cell outputs):
 
-- FastAPI validates the request.
+| Model         | Test weighted F1 | Notes                                                                              |
+|---------------|------------------|------------------------------------------------------------------------------------|
+| Random Forest | 0.9932           | GridSearchCV over `n_estimators` and `max_depth`                                   |
+| XGBoost       | 0.9885           | GridSearchCV best `gamma=0, learning_rate=0.1` (CV F1 0.9836); early stopping kept 159 trees |
 
-- The prediction module loads or accesses the trained model.
+Random Forest is the better model in both runs and is the one the API serves.
+The two XGBoost numbers differ because the notebook and the pipeline are
+separate training runs. The dataset is small, balanced and well separated, so
+near-perfect scores are expected; they say little about performance on real
+field data from a different region.
 
-- The model predicts a crop category.
+## Architecture
 
-- The API returns the prediction to the client.
+```
+client ──POST /predict (JSON)──▶ FastAPI (app/api.py)
+                                   │ validate_features()  src/Crop_recommendation/validation.py
+                                   │ predict()            src/Crop_recommendation/prediction.py
+                                   │   ├─ models/random_forest.pkl  (loaded once at startup)
+                                   │   └─ models/encoded_label.pkl  (class id → crop name)
+                                   ▼
+                         {"recommended_crop": "rice"}
+```
 
+Training and experiments live in `src/Crop_recommendation/` (data loading,
+preprocessing, training, tuning, evaluation, experiment logging and
+reporting), driven by `config/config.yaml`.
 
+### Model artifacts are committed on purpose
 
-## Project Structure
+`models/random_forest.pkl` and `models/encoded_label.pkl` are tracked in git
+because the Docker image (and so the Render deployment) copies `models/` and
+loads them at startup; the image does **not** train and does not need the
+dataset. `models/xg_boost.pkl` is kept for comparison. The pickles were saved
+with scikit-learn 1.7.2, which is pinned in `requirements.txt` so they load
+correctly.
 
-app/ --API application and endpoint definitions.
+## How to run
 
-config/ -- Configuration used by the project.
+### Local
 
-data/ -- Dataset files, if included in the repository.
-
-models/ -- Serialized model artifacts, if included.
-
-notebooks/ -- Exploratory analysis and experiments.
-
-results/ -- Evaluation outputs and reports.
-
-src/ -- Reusable project logic, including prediction code.
-
-tests/ --  Automated tests.
-
-Dockerfile -- Instructions for building the container image.
-
-requirements.txt -- Python dependencies.
-
-# Set up guide 
-
-
+```bash
 git clone https://github.com/Henok444/crop-recommendation-ensemble.git
 cd crop-recommendation-ensemble
 
 python -m venv .venv
 source .venv/bin/activate
-
 pip install -r requirements.txt
 
-uvicorn app.api:app --reload
+uvicorn app.api:app --reload        # http://127.0.0.1:8000/docs
+```
 
-docker build -t crop-recommendation-api .
-docker run --rm -p 8000:8000 crop-recommendation-api
+A conda environment is also provided: `conda env create -f environment.yml`.
 
-pytest
+The dataset location defaults to `data/`. To use another folder, copy
+`.env.example` to `.env` and change `data_dir`.
 
-curl http://127.0.0.1:8000/health
+### Docker
 
-curl -X POST "http://127.0.0.1:8000/predict" \
+```bash
+docker build -t crop-recommendation-ensemble .
+docker run --rm -p 8000:8000 crop-recommendation-ensemble
+```
+
+The container listens on `$PORT` (default 8000), which is what Render sets.
+
+### Reproduce the experiments (needs the dataset)
+
+```bash
+python scripts/download_data.py
+python -m src.Crop_recommendation.run_experiment
+```
+
+This tunes the Random Forest, trains XGBoost, writes one JSON log per run to
+`results/` (git-ignored) and rebuilds `results/reports/model_comparision.csv`.
+It does not overwrite the deployed model files.
+
+### Tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+Tests that need the dataset (`test_data`, `test_model`, `test_preprocessing`,
+`test_tuning`) are skipped with a message when `data/Crop_recommendation.csv`
+is missing; validation and prediction tests run without it.
+
+## API example
+
+```bash
+curl -X POST "https://crop-recommendation-ensemble-1.onrender.com/predict" \
   -H "Content-Type: application/json" \
-  -d '{
-    "N": 90,
-    "P": 42,
-    "K": 43,
-    "temperature": 20.5,
-    "humidity": 82.0,
-    "ph": 6.5,
-    "rainfall": 202.9
-  }'
+  -d '{"N": 90, "P": 42, "K": 43, "temperature": 20.5, "humidity": 82.0, "ph": 6.5, "rainfall": 202.9}'
+```
 
+```json
+{"recommended_crop": "rice"}
+```
 
+Other endpoints: `GET /` (service info), `GET /health`. Missing or non-numeric
+features return HTTP 400.
 
+## Project structure
+
+```
+app/api.py                   FastAPI app: /, /health, /predict
+config/config.yaml           Split, hyperparameters, tuning grid, artifact paths
+data/                        Dataset location (git-ignored; see "Dataset")
+models/                      Trained model + label encoder used by the API
+notebooks/                   EDA, tuning, evaluation, feature importance
+results/reports/             Model comparison report (CSV)
+scripts/download_data.py     Fetches the dataset from Kaggle
+src/Crop_recommendation/     Data, preprocessing, training, tuning, evaluation,
+                             experiment logging, prediction, validation
+tests/                       pytest suite
+Dockerfile                   Container image for the API (used by Render)
+requirements.txt             pip dependencies
+environment.yml              conda environment
+```
+
+## License
+
+[MIT](LICENSE)
