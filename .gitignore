@@ -1,10 +1,22 @@
+# Environment / secrets
 .env
-/data
+.venv/
+venv/
+
+# Python
+__pycache__/
 *.pyc
 .pytest_cache/
-__pycache__/
-.vscode
+
+# Data: never committed. Download it with scripts/download_data.py (see README).
+/data/
+*.csv
+!results/reports/*.csv
+
+# Notebooks / editors
+.ipynb_checkpoints/
+.vscode/
+
+# Local scratch files and experiment logs
 test.py
-*git 
-*json
-*.ipynb_checkpoints
+*.json
